@@ -18,7 +18,6 @@
     #include <fcntl.h>
     #include <unistd.h>
     #include <termios.h>
-    #include <errno.h>  // Added for error checking
     #include <sys/select.h>
     #include <sys/time.h>
     #include <ApplicationServices/ApplicationServices.h>
@@ -31,6 +30,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <errno.h>
+#include <limits.h>
 
 // ============================================================
 // CONFIGURATION
@@ -188,8 +189,32 @@ static unsigned long getCurrentTimeMs(void) {
 }
 
 static int isSupportedBaud(int baud) {
+#ifdef _WIN32
+    return baud > 0;
+#else
     return baud == 9600 || baud == 19200 || baud == 38400 ||
            baud == 57600 || baud == 115200;
+#endif
+}
+
+static int parseIntArg(const char *value, const char *name, int minValue, int *out) {
+    char *end = NULL;
+    long parsed;
+
+    if (value == NULL || *value == '\0') {
+        fprintf(stderr, "Missing value for %s\n", name);
+        return 0;
+    }
+
+    errno = 0;
+    parsed = strtol(value, &end, 10);
+    if (errno != 0 || *end != '\0' || parsed < (long)minValue || parsed > (long)INT_MAX) {
+        fprintf(stderr, "Invalid value for %s: %s\n", name, value);
+        return 0;
+    }
+
+    *out = (int)parsed;
+    return 1;
 }
 
 // Flush decoded buffer to output
@@ -918,15 +943,35 @@ int main(int argc, char *argv[]) {
     for (int i=1; i<argc; i++) {
         char *arg = argv[i];
         if (strcmp(arg, "-p")==0 && i+1<argc) port = argv[++i];
+        else if (strcmp(arg, "-p")==0) {
+            fprintf(stderr, "Missing value for -p\n");
+            return 1;
+        }
         else if (strcmp(arg, "-b")==0 && i+1<argc) {
-            baud = atoi(argv[++i]);
+            if (!parseIntArg(argv[++i], "-b", 1, &baud)) return 1;
             if (!isSupportedBaud(baud)) {
+#ifdef _WIN32
+                fprintf(stderr, "Unsupported baud rate: %d (use a positive numeric baud rate)\n", baud);
+#else
                 fprintf(stderr, "Unsupported baud rate: %d (use 9600, 19200, 38400, 57600, or 115200)\n", baud);
+#endif
                 return 1;
             }
         }
+        else if (strcmp(arg, "-b")==0) {
+            fprintf(stderr, "Missing value for -b\n");
+            return 1;
+        }
         else if (strcmp(arg, "-d")==0 && i+1<argc) dotChar = argv[++i][0];
+        else if (strcmp(arg, "-d")==0) {
+            fprintf(stderr, "Missing value for -d\n");
+            return 1;
+        }
         else if (strcmp(arg, "-a")==0 && i+1<argc) dashChar = argv[++i][0];
+        else if (strcmp(arg, "-a")==0) {
+            fprintf(stderr, "Missing value for -a\n");
+            return 1;
+        }
         else if (strcmp(arg, "-q")==0) quietMode = 1;
         else if (strcmp(arg, "-v")==0) verboseMode = 1;
         else if (strcmp(arg, "-r")==0) debugMode = 1;
@@ -934,16 +979,25 @@ int main(int argc, char *argv[]) {
         else if (strcmp(arg, "--speaker-off")==0) speakerCmd = 1;
         else if (strcmp(arg, "--speaker-on")==0) speakerCmd = 2;
         else if (strcmp(arg, "--wpm")==0 && i+1<argc) {
-            wpmCmd = atoi(argv[++i]);
+            if (!parseIntArg(argv[++i], "--wpm", 1, &wpmCmd)) return 1;
             if (wpmCmd != 7 && (wpmCmd < 8 || wpmCmd > 50)) {
                 fprintf(stderr, "Invalid WPM: %d (use 7 for straight key mode, or 8-50)\n", wpmCmd);
                 return 1;
             }
         }
+        else if (strcmp(arg, "--wpm")==0) {
+            fprintf(stderr, "Missing value for --wpm\n");
+            return 1;
+        }
         else if (strcmp(arg, "-k")==0 || strcmp(arg, "--keyboard")==0) keyboardMode = 1;
         else if (strcmp(arg, "--no-keys")==0) noKeysMode = 1;
         else if (strcmp(arg, "--lowercase")==0 || strcmp(arg, "-l")==0) lowercaseMode = 1;
         else if (strcmp(arg, "--config")==0) configCmd = 1;
+    }
+
+    if (keyboardMode && noKeysMode) {
+        fprintf(stderr, "--keyboard and --no-keys cannot be used together\n");
+        return 1;
     }
 
     init_keyboard();
