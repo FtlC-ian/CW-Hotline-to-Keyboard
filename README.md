@@ -45,6 +45,7 @@ Types the actual decoded characters into your computer. Open a text editor and s
 | `-l`, `--lowercase` | Output lowercase letters (default is UPPERCASE standard Morse) |
 | `-q` | **Quiet**: No console output (just typing) |
 | `-v` | **Verbose**: Show raw timing data (useful for debugging) |
+| `--no-keys` | Decode only; do not emit keyboard events |
 | `-p <port>` | Specify serial port (e.g. `COM3` or `/dev/tty...`) |
 | `-b <baud>` | Specify baud rate (default: 115200) |
 

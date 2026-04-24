@@ -58,6 +58,7 @@ static int quietMode = 0;
 static int verboseMode = 0;  // Show raw serial data and timing info
 static int keyboardMode = 0; // Full keyboard mode - type decoded characters
 static int lowercaseMode = 0; // Output lowercase instead of uppercase (default)
+static int noKeysMode = 0;    // Decode only; do not emit keyboard events
 
 // Platform Specific Key Codes
 #ifdef __APPLE__
@@ -153,52 +154,15 @@ static const char morseTree[128] = {
     '9',   // [61] ----.
     '0',   // [62] -----
     
-    // Level 6 (Indices 63-126)
-    // Common Punctuation
-    '.',   // [84] .-.-.-  (AAA) - Period
-    ',',   // [114] --..-- (MIM) - Comma
-    '?',   // [75] ..--..  (IMI) - Question Mark
-    '\'',  // [92] .----.  (1, then dit?) Wait .---- is 1(46). 46->L(93)? No 1 is .----
-           // J(22) .--- -> R(46: 1 .----) -> L(93: .----.) - Apostrophe
-    '!',   // [106] -.-.-- (KW)  - Exclamation
-    ':',   // [71] ---...  (OS)  - Colon (O->29->59(8)->L(119)? No O=14. 14->29->...)
-           // O(14) --- -> 29(---.) -> 59(---..) -> (8)
-           // 29(---.) -> R(60: ---.-) -> ?
-           // 14(---) -> L(29) -> L(59 : 8)
-           // Wait. 8 is ---..
-           // : is ---...
-           // 59(8) -> L(119)? No. 59*2+1 = 119.
-           // So : is at 119? 
-           // Let's verify.
-           // 0->2(T)->6(M)->14(O)->29(---.)->59(8: ---..)->119(---...) 
-           // Yes. : is at 119. ???
-           // Standard : is ---...  (3 dahs, 3 dits)
-           // O (3 dahs). S (3 dits). 
-           // 14 (O). Left is 29 (---.). Left is 59 (---..). Left is 119 (---...).
-           // Yes. 119.
-    
-    // Fill specific slots
+    // Level 6 punctuation (indices 63-126)
     [75] = '?',
     [84] = '.',
     [93] = '\'',
-    [106] = '!', // KW digraph
-    [114] = ',',
-    [119] = ':',
-    [70] = ';', // -.-.-. (C -> R(52) -> L(105)??)
-                // C(25) -.-. -> R(52: -.-.-) -> L(105: -.-.-.)
+    [96] = '-',
     [105] = ';',
-    // [20] = '\n', // Moved to line 111
-    [97] = '-',   // -....- (6 -> R(95)? No 6 is 47.)
-                  // 6(47) -.... -> R(96) is -....-
-                  // Let's verify index for -....-
-                  // T(2)->M(6)->O(14)->CH(30: ----)->0(62: -----)->Was L(125: ----.) or R(126)?
-                  // Wait. - is -....-
-                  // T(2)->M(6)->G(13: --.)->Z(27: --..)->7(55: --...)->L(111: --...-)?
-                  // No 7 is --...
-                  // - is -....-
-                  // T(2)->N(5: -.)->D(11: -..)->B(23: -...)->6(47: -....)->R(96: -....-)
-                  // So 96 is Hyphen
-    [96] = '-'
+    [106] = '!',
+    [114] = ',',
+    [119] = ':'
 };
 
 // Forward declaration for type_character (defined later in platform layer)
@@ -223,6 +187,11 @@ static unsigned long getCurrentTimeMs(void) {
 #endif
 }
 
+static int isSupportedBaud(int baud) {
+    return baud == 9600 || baud == 19200 || baud == 38400 ||
+           baud == 57600 || baud == 115200;
+}
+
 // Flush decoded buffer to output
 static void flushDecoded(void) {
     if (decodedPos > 0) {
@@ -244,11 +213,11 @@ static void addDecodedChar(char c) {
     // Note: Morse tree already stores uppercase, so no conversion needed for uppercase mode
     
     // In keyboard mode, actually type the character
-    if (keyboardMode) {
+    if (keyboardMode && !noKeysMode) {
         type_character(c);
     }
     
-    if (decodedPos < sizeof(decodedBuffer) - 1) {
+    if (decodedPos < (int)sizeof(decodedBuffer) - 1) {
         decodedBuffer[decodedPos++] = c;
     }
     // Auto-flush every 64 chars or on space/newline
@@ -344,6 +313,10 @@ static CGKeyCode charToKeyCode(char c) {
         case ' ': return 0x31;  // Space
         case '.': return 0x2F;  // Period
         case ',': return 0x2B;  // Comma
+        case '\'': return 0x27; // Apostrophe
+        case '!': return 0x12;  // 1 with shift
+        case ':': return 0x29;  // Semicolon with shift
+        case ';': return 0x29;  // Semicolon
         case '/': return 0x2C;  // Slash
         case '=': return 0x18;  // Equals
         case '+': return 0x18;  // Plus (same key, needs shift)
@@ -400,7 +373,8 @@ void type_character(char c) {
     if (keyCode == 0xFF) return;  // Invalid character
     
     // Check if shift is needed for uppercase or special chars
-    int needsShift = (c >= 'A' && c <= 'Z') || c == '?' || c == '+' || c == '(';
+    int needsShift = (c >= 'A' && c <= 'Z') || c == '?' || c == '+' ||
+                     c == '(' || c == '!' || c == ':';
     
     if (needsShift) {
         CGEventRef shiftDown = CGEventCreateKeyboardEvent(NULL, 0x38, true);  // Shift
@@ -481,6 +455,11 @@ void cleanup_keyboard(void) {
 
 void press_key(int isDash) {
     // In keyboard mode, we don't send Z/X keys - only decoded characters
+    if (noKeysMode) {
+        if (verboseMode) printf(isDash ? "-" : ".");
+        return;
+    }
+
     if (keyboardMode) {
         if (verboseMode) printf(isDash ? "-" : ".");
         return;
@@ -550,10 +529,24 @@ SERIAL_HANDLE os_open_serial(const char *port, int baud) {
     fcntl(fd, F_SETFL, 0); // Blocking read by default
     
     struct termios options;
-    tcgetattr(fd, &options);
-    speed_t speed = B115200; // Default
-    if (baud == 115200) speed = B115200;
-    // ... add other bauds if needed
+    if (tcgetattr(fd, &options) != 0) {
+        perror("tcgetattr");
+        close(fd);
+        return -1;
+    }
+
+    speed_t speed;
+    switch (baud) {
+        case 9600: speed = B9600; break;
+        case 19200: speed = B19200; break;
+        case 38400: speed = B38400; break;
+        case 57600: speed = B57600; break;
+        case 115200: speed = B115200; break;
+        default:
+            fprintf(stderr, "Unsupported baud rate on this platform: %d\n", baud);
+            close(fd);
+            return -1;
+    }
     cfsetispeed(&options, speed);
     cfsetospeed(&options, speed);
     
@@ -562,7 +555,11 @@ SERIAL_HANDLE os_open_serial(const char *port, int baud) {
     options.c_cflag |= (CLOCAL | CREAD);
     options.c_cc[VMIN] = 0;  // Non-blocking (poll)
     options.c_cc[VTIME] = 1; // 0.1s timeout
-    tcsetattr(fd, TCSANOW, &options);
+    if (tcsetattr(fd, TCSANOW, &options) != 0) {
+        perror("tcsetattr");
+        close(fd);
+        return -1;
+    }
     return fd;
 #endif
 }
@@ -896,6 +893,7 @@ void printUsage(const char *progname) {
     printf("  -b <baud>   Baud rate (default: %d)\n", DEFAULT_BAUD);
     printf("  -d <key>    Key for DOT in default mode (default: z)\n");
     printf("  -a <key>    Key for DASH in default mode (default: x)\n");
+    printf("  --no-keys   Decode only; do not emit keyboard events\n");
     printf("  --lowercase Output lowercase instead of UPPERCASE (default)\n");
     printf("  -h          Show this help\n\n");
     printf("Device Config:\n");
@@ -920,7 +918,13 @@ int main(int argc, char *argv[]) {
     for (int i=1; i<argc; i++) {
         char *arg = argv[i];
         if (strcmp(arg, "-p")==0 && i+1<argc) port = argv[++i];
-        else if (strcmp(arg, "-b")==0 && i+1<argc) baud = atoi(argv[++i]);
+        else if (strcmp(arg, "-b")==0 && i+1<argc) {
+            baud = atoi(argv[++i]);
+            if (!isSupportedBaud(baud)) {
+                fprintf(stderr, "Unsupported baud rate: %d (use 9600, 19200, 38400, 57600, or 115200)\n", baud);
+                return 1;
+            }
+        }
         else if (strcmp(arg, "-d")==0 && i+1<argc) dotChar = argv[++i][0];
         else if (strcmp(arg, "-a")==0 && i+1<argc) dashChar = argv[++i][0];
         else if (strcmp(arg, "-q")==0) quietMode = 1;
@@ -929,8 +933,15 @@ int main(int argc, char *argv[]) {
         else if (strcmp(arg, "-h")==0 || strcmp(arg, "--help")==0) { printUsage(argv[0]); return 0; }
         else if (strcmp(arg, "--speaker-off")==0) speakerCmd = 1;
         else if (strcmp(arg, "--speaker-on")==0) speakerCmd = 2;
-        else if (strcmp(arg, "--wpm")==0 && i+1<argc) wpmCmd = atoi(argv[++i]);
+        else if (strcmp(arg, "--wpm")==0 && i+1<argc) {
+            wpmCmd = atoi(argv[++i]);
+            if (wpmCmd != 7 && (wpmCmd < 8 || wpmCmd > 50)) {
+                fprintf(stderr, "Invalid WPM: %d (use 7 for straight key mode, or 8-50)\n", wpmCmd);
+                return 1;
+            }
+        }
         else if (strcmp(arg, "-k")==0 || strcmp(arg, "--keyboard")==0) keyboardMode = 1;
+        else if (strcmp(arg, "--no-keys")==0) noKeysMode = 1;
         else if (strcmp(arg, "--lowercase")==0 || strcmp(arg, "-l")==0) lowercaseMode = 1;
         else if (strcmp(arg, "--config")==0) configCmd = 1;
     }
@@ -940,7 +951,8 @@ int main(int argc, char *argv[]) {
     if (!quietMode) {
         printf("[*] CW Hotline to Keyboard\n");
         printf("    Port: %s @ %d baud\n", port, baud);
-        if (keyboardMode) printf("    Mode: FULL KEYBOARD (typing decoded chars)\n");
+        if (noKeysMode) printf("    Mode: Decode Only (no keyboard events)\n");
+        else if (keyboardMode) printf("    Mode: FULL KEYBOARD (typing decoded chars)\n");
         else printf("    Mode: Web Trainer (Z/X keys)\n");
         if (verboseMode) printf("    Verbose: ON (showing timing data)\n");
         printf("\n");

@@ -75,7 +75,6 @@ int main(int argc, char *argv[]) {
     printf("   Each byte shown as [HEX] 'CHAR'\n\n");
     
     unsigned char buffer[256];
-    int totalBytes = 0;
     int lineBytes = 0;
     
     while (1) {
@@ -84,7 +83,6 @@ int main(int argc, char *argv[]) {
         if (n > 0) {
             for (int i = 0; i < n; i++) {
                 unsigned char c = buffer[i];
-                totalBytes++;
                 lineBytes++;
                 
                 // Print hex value
