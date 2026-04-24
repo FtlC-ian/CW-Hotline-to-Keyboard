@@ -197,7 +197,7 @@ static int isSupportedBaud(int baud) {
 #endif
 }
 
-static int parseIntArg(const char *value, const char *name, int *out) {
+static int parseIntArg(const char *value, const char *name, int minValue, int *out) {
     char *end = NULL;
     long parsed;
 
@@ -208,7 +208,7 @@ static int parseIntArg(const char *value, const char *name, int *out) {
 
     errno = 0;
     parsed = strtol(value, &end, 10);
-    if (errno != 0 || *end != '\0' || parsed < INT_MIN || parsed > INT_MAX) {
+    if (errno != 0 || *end != '\0' || parsed < (long)minValue || parsed > (long)INT_MAX) {
         fprintf(stderr, "Invalid value for %s: %s\n", name, value);
         return 0;
     }
@@ -948,10 +948,10 @@ int main(int argc, char *argv[]) {
             return 1;
         }
         else if (strcmp(arg, "-b")==0 && i+1<argc) {
-            if (!parseIntArg(argv[++i], "-b", &baud)) return 1;
+            if (!parseIntArg(argv[++i], "-b", 1, &baud)) return 1;
             if (!isSupportedBaud(baud)) {
 #ifdef _WIN32
-                fprintf(stderr, "Unsupported baud rate: %d\n", baud);
+                fprintf(stderr, "Unsupported baud rate: %d (use a positive numeric baud rate)\n", baud);
 #else
                 fprintf(stderr, "Unsupported baud rate: %d (use 9600, 19200, 38400, 57600, or 115200)\n", baud);
 #endif
@@ -979,7 +979,7 @@ int main(int argc, char *argv[]) {
         else if (strcmp(arg, "--speaker-off")==0) speakerCmd = 1;
         else if (strcmp(arg, "--speaker-on")==0) speakerCmd = 2;
         else if (strcmp(arg, "--wpm")==0 && i+1<argc) {
-            if (!parseIntArg(argv[++i], "--wpm", &wpmCmd)) return 1;
+            if (!parseIntArg(argv[++i], "--wpm", 1, &wpmCmd)) return 1;
             if (wpmCmd != 7 && (wpmCmd < 8 || wpmCmd > 50)) {
                 fprintf(stderr, "Invalid WPM: %d (use 7 for straight key mode, or 8-50)\n", wpmCmd);
                 return 1;
